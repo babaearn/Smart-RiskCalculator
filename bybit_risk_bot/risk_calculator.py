@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 
 
@@ -76,7 +78,7 @@ def get_price_scale(instrument_info: dict) -> int:
         return 2
 
 
-def build_trade_calc(entry: float, side: str, sb_pct: float, rr: float | None,
+def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | None,
                      risk_usd: float, account_size: float,
                      instrument_info: dict) -> dict:
     """Full calculation pipeline. Returns all trade parameters."""
@@ -84,7 +86,16 @@ def build_trade_calc(entry: float, side: str, sb_pct: float, rr: float | None,
     price_scale = get_price_scale(instrument_info)
 
     sl = calculate_sl_price(entry, side, sb_pct)
-    tp = calculate_tp_price(entry, sl, side, rr) if rr else None
+
+    rr_single = None
+    rr_display = rr
+    if rr is not None:
+        if isinstance(rr, str) and "+" not in rr:
+            rr_single = float(rr)
+        elif isinstance(rr, (int, float)):
+            rr_single = float(rr)
+
+    tp = calculate_tp_price(entry, sl, side, rr_single) if rr_single else None
 
     qty = calculate_position_size(entry, sl, risk_usd, qty_step)
     leverage = calculate_leverage(entry, qty, risk_usd, account_size)
@@ -116,5 +127,5 @@ def build_trade_calc(entry: float, side: str, sb_pct: float, rr: float | None,
         "risk_usd": round(risk_usd, 2),
         "reward_usd": round(reward_usd, 2) if reward_usd else None,
         "sb_pct": sb_pct,
-        "rr": rr,
+        "rr": rr_display,
     }
