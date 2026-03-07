@@ -126,17 +126,19 @@ def get_wallet_balance():
 
 def set_leverage(symbol: str, leverage: int, mode: str = "futures"):
     if mode != "futures":
-        return
+        return {"retCode": 0, "retMsg": "spot-mode-no-leverage"}
     body = {
         "category": "linear",
         "symbol": symbol,
         "buyLeverage": str(leverage),
         "sellLeverage": str(leverage),
     }
-    try:
-        _post("/v5/position/set-leverage", body)
-    except Exception as e:
-        logger.warning(f"Set leverage warning (may already be set): {e}")
+    data = _post("/v5/position/set-leverage", body)
+    ret_code = data.get("retCode")
+    # Bybit may return "not modified" when leverage is already set.
+    if ret_code in (0, 110043):
+        return data
+    raise RuntimeError(f"Set leverage failed ({ret_code}): {data.get('retMsg')}")
 
 
 def place_order(symbol: str, side: str, qty: float, order_type: str = "Market",

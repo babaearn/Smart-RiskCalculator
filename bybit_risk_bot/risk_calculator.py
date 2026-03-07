@@ -78,12 +78,21 @@ def get_price_scale(instrument_info: dict) -> int:
         return 2
 
 
+def get_max_leverage(instrument_info: dict, default: int = 50) -> int:
+    """Extract max leverage from Bybit instrument info."""
+    try:
+        return int(float(instrument_info["leverageFilter"]["maxLeverage"]))
+    except Exception:
+        return default
+
+
 def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | None,
                      risk_usd: float, account_size: float,
                      instrument_info: dict) -> dict:
     """Full calculation pipeline. Returns all trade parameters."""
     qty_step = get_qty_step(instrument_info)
     price_scale = get_price_scale(instrument_info)
+    max_leverage = get_max_leverage(instrument_info)
 
     sl = calculate_sl_price(entry, side, sb_pct)
 
@@ -98,7 +107,7 @@ def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | N
     tp = calculate_tp_price(entry, sl, side, rr_single) if rr_single else None
 
     qty = calculate_position_size(entry, sl, risk_usd, qty_step)
-    leverage = calculate_leverage(entry, qty, risk_usd, account_size)
+    leverage = calculate_leverage(entry, qty, risk_usd, account_size, max_leverage=max_leverage)
     position_value = round(entry * qty, 2)
     margin = round(position_value / leverage, 2)
     reward_usd = calculate_reward_usd(entry, tp, qty, side) if tp else None
@@ -128,4 +137,5 @@ def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | N
         "reward_usd": round(reward_usd, 2) if reward_usd else None,
         "sb_pct": sb_pct,
         "rr": rr_display,
+        "max_leverage": max_leverage,
     }
