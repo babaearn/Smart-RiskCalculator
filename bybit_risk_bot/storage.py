@@ -6,7 +6,14 @@ def _load():
     if not os.path.exists(STORAGE_FILE):
         return {"settings": DEFAULT_SETTINGS.copy(), "positions": {}, "counter": 0}
     with open(STORAGE_FILE, "r") as f:
-        return json.load(f)
+        data = json.load(f)
+    data.setdefault("settings", {})
+    merged_settings = DEFAULT_SETTINGS.copy()
+    merged_settings.update(data["settings"])
+    data["settings"] = merged_settings
+    data.setdefault("positions", {})
+    data.setdefault("counter", 0)
+    return data
 
 def _save(data):
     with open(STORAGE_FILE, "w") as f:

@@ -3,6 +3,7 @@ import re
 import sys
 
 from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -60,6 +61,7 @@ HELP_TEXT = (
     "`/edit 01 sl94000` — Set SL manually\n"
     "`/edit 01 tp97000` — Set TP manually\n"
     "`/positions` — List all open positions\n\n"
+    "`/miniapp` — Open click-based trading Mini App\n\n"
     "*Guidance*\n"
     "1. Set `/set amount` and `/set risk` before trading.\n"
     "2. Use `SB` as stop-buffer percent from entry.\n"
@@ -111,6 +113,24 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @auth_only
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(HELP_TEXT, parse_mode="Markdown")
+
+
+@auth_only
+async def cmd_miniapp(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not config.MINIAPP_URL:
+        await update.message.reply_text(
+            "❌ MINIAPP_URL is not configured in .env.\\n"
+            "Set MINIAPP_URL=https://your-domain and restart bot."
+        )
+        return
+
+    keyboard = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🚀 Open Mini App", web_app=WebAppInfo(url=config.MINIAPP_URL))]]
+    )
+    await update.message.reply_text(
+        "Open the click-based trading cockpit:",
+        reply_markup=keyboard,
+    )
 
 
 @auth_only
@@ -170,6 +190,7 @@ def main():
     app.add_handler(CommandHandler("fix", cmd_fix))
     app.add_handler(CommandHandler("account", cmd_account))
     app.add_handler(CommandHandler("positions", handle_positions_cmd))
+    app.add_handler(CommandHandler("miniapp", cmd_miniapp))
     app.add_handler(CommandHandler("signal", handle_signal_cmd))
     app.add_handler(CommandHandler("edit", handle_edit_cmd))
 

@@ -62,6 +62,7 @@ async def handle_signal(update: Update, context: ContextTypes.DEFAULT_TYPE, text
         risk_usd=risk_usd,
         account_size=settings["account_size"],
         instrument_info=instrument_info,
+        mode=mode,
     )
 
     if calc["qty"] <= 0:

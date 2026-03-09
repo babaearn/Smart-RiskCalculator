@@ -25,6 +25,18 @@ pip install -r requirements.txt
 python bot.py
 ```
 
+### 4. Run Phase 2 Mini App (Bybit-only)
+```bash
+pip install -r requirements.txt
+python miniapp_api.py
+```
+
+Open:
+- `http://localhost:8080/` (Mini App UI)
+- `http://localhost:8080/docs` (API docs)
+
+The UI supports 3 switchable design modes and click-based trade management.
+
 ---
 
 ## Railway Deployment
@@ -51,6 +63,7 @@ python bot.py
 | `/fix futures` | Trade futures (default) |
 | `/fix spot` | Trade spot |
 | `/account` | Show all settings |
+| `/miniapp` | Open click-based Mini App |
 
 ### Signal (Full)
 ```

@@ -8,6 +8,7 @@ BYBIT_API_KEY = os.getenv("BYBIT_API_KEY")
 BYBIT_API_SECRET = os.getenv("BYBIT_API_SECRET")
 BYBIT_TESTNET = os.getenv("BYBIT_TESTNET", "true").lower() == "true"
 ALLOWED_USER_ID = int(os.getenv("ALLOWED_USER_ID", "0"))
+MINIAPP_URL = os.getenv("MINIAPP_URL", "").strip()
 
 STORAGE_FILE = "storage.json"
 
@@ -15,4 +16,5 @@ DEFAULT_SETTINGS = {
     "account_size": 1000.0,
     "risk_pct": 1.0,
     "mode": "futures",  # spot or futures
+    "max_leverage": 25,
 }

@@ -88,11 +88,15 @@ def get_max_leverage(instrument_info: dict, default: int = 50) -> int:
 
 def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | None,
                      risk_usd: float, account_size: float,
-                     instrument_info: dict) -> dict:
+                     instrument_info: dict, user_max_leverage: int | None = None,
+                     mode: str = "futures") -> dict:
     """Full calculation pipeline. Returns all trade parameters."""
     qty_step = get_qty_step(instrument_info)
     price_scale = get_price_scale(instrument_info)
-    max_leverage = get_max_leverage(instrument_info)
+    exchange_max_leverage = get_max_leverage(instrument_info)
+    max_leverage = exchange_max_leverage
+    if user_max_leverage is not None:
+        max_leverage = max(1, min(exchange_max_leverage, int(user_max_leverage)))
 
     sl = calculate_sl_price(entry, side, sb_pct)
 
@@ -107,9 +111,15 @@ def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | N
     tp = calculate_tp_price(entry, sl, side, rr_single) if rr_single else None
 
     qty = calculate_position_size(entry, sl, risk_usd, qty_step)
-    leverage = calculate_leverage(entry, qty, risk_usd, account_size, max_leverage=max_leverage)
+    if mode == "spot":
+        leverage = 1
+    else:
+        leverage = calculate_leverage(entry, qty, risk_usd, account_size, max_leverage=max_leverage)
+
     position_value = round(entry * qty, 2)
-    margin = round(position_value / leverage, 2)
+    margin = round(position_value / leverage, 2) if leverage else position_value
+    target_risk_usd = round(risk_usd, 2)
+    actual_risk_usd = round(abs(entry - sl) * qty, 2)
     reward_usd = calculate_reward_usd(entry, tp, qty, side) if tp else None
 
     # Split TP for 1+2 style
@@ -133,9 +143,11 @@ def build_trade_calc(entry: float, side: str, sb_pct: float, rr: str | float | N
         "leverage": leverage,
         "position_value": position_value,
         "margin": margin,
-        "risk_usd": round(risk_usd, 2),
+        "risk_usd": target_risk_usd,
+        "actual_risk_usd": actual_risk_usd,
         "reward_usd": round(reward_usd, 2) if reward_usd else None,
         "sb_pct": sb_pct,
         "rr": rr_display,
         "max_leverage": max_leverage,
+        "exchange_max_leverage": exchange_max_leverage,
     }

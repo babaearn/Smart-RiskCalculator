@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 import hashlib
 import hmac
@@ -118,7 +119,46 @@ def get_wallet_balance():
     coins = data["result"]["list"][0]["coin"]
     usdt = next((c for c in coins if c["coin"] == "USDT"), None)
     if usdt:
-        return float(usdt["availableToWithdraw"])
+        for key in ("availableToWithdraw", "walletBalance", "equity"):
+            value = usdt.get(key)
+            if value not in (None, ""):
+                return float(value)
+    return 0.0
+
+
+def get_coin_balance(coin: str) -> float:
+    data = _get("/v5/account/wallet-balance", {"accountType": "UNIFIED"})
+    coins = data["result"]["list"][0]["coin"]
+    row = next((c for c in coins if c["coin"] == coin.upper()), None)
+    if not row:
+        return 0.0
+    for key in ("walletBalance", "equity"):
+        value = row.get(key)
+        if value not in (None, ""):
+            return float(value)
+    return 0.0
+
+
+def normalize_qty(symbol: str, qty: float, mode: str = "spot") -> float:
+    info = get_instrument_info(symbol, mode)
+    step = float(info["lotSizeFilter"]["qtyStep"])
+    if step <= 0:
+        return round(qty, 8)
+    normalized = math.floor(qty / step) * step
+    return round(normalized, 8)
+
+
+def get_order_filled_qty(symbol: str, order_id: str, mode: str = "spot") -> float:
+    category = "linear" if mode == "futures" else "spot"
+    data = _get("/v5/order/realtime", {"category": category, "symbol": symbol, "orderId": order_id})
+    rows = data.get("result", {}).get("list", [])
+    if not rows:
+        return 0.0
+    row = rows[0]
+    for key in ("cumExecQty", "qty"):
+        value = row.get(key)
+        if value not in (None, ""):
+            return float(value)
     return 0.0
 
 
@@ -143,22 +183,33 @@ def set_leverage(symbol: str, leverage: int, mode: str = "futures"):
 
 def place_order(symbol: str, side: str, qty: float, order_type: str = "Market",
                 price: float = None, sl: float = None, tp: float = None,
-                mode: str = "futures") -> dict:
+                mode: str = "futures", quote_qty: float | None = None) -> dict:
     category = "linear" if mode == "futures" else "spot"
+    spot_side = "Buy" if side == "long" else "Sell"
     body = {
         "category": category,
         "symbol": symbol,
-        "side": "Buy" if side == "long" else "Sell",
+        "side": spot_side,
         "orderType": order_type,
         "qty": str(round(qty, 6)),
         "timeInForce": "GTC" if order_type == "Limit" else "IOC",
     }
+    if mode == "spot":
+        body["isLeverage"] = "0"
+        body["orderFilter"] = "Order"
     if order_type == "Limit" and price:
         body["price"] = str(price)
-    if sl:
-        body["stopLoss"] = str(sl)
-    if tp:
-        body["takeProfit"] = str(tp)
+    if mode == "spot" and order_type == "Market":
+        if side == "long" and quote_qty is not None:
+            body["marketUnit"] = "quoteCoin"
+            body["qty"] = str(round(quote_qty, 6))
+        else:
+            body["marketUnit"] = "baseCoin"
+    if mode == "futures":
+        if sl:
+            body["stopLoss"] = str(sl)
+        if tp:
+            body["takeProfit"] = str(tp)
 
     data = _post("/v5/order/create", body)
     return data
@@ -168,6 +219,38 @@ def cancel_order(symbol: str, order_id: str, mode: str = "futures"):
     category = "linear" if mode == "futures" else "spot"
     body = {"category": category, "symbol": symbol, "orderId": order_id}
     return _post("/v5/order/cancel", body)
+
+
+def place_spot_trigger_order(symbol: str, side: str, qty: float, trigger_price: float) -> dict:
+    body = {
+        "category": "spot",
+        "symbol": symbol,
+        "side": side,
+        "orderType": "Market",
+        "qty": str(round(qty, 6)),
+        "triggerPrice": str(trigger_price),
+        "marketUnit": "baseCoin",
+        "timeInForce": "IOC",
+        "isLeverage": "0",
+        "orderFilter": "tpslOrder",
+    }
+    return _post("/v5/order/create", body)
+
+
+def place_spot_take_profit_order(symbol: str, qty: float, price: float) -> dict:
+    body = {
+        "category": "spot",
+        "symbol": symbol,
+        "side": "Sell",
+        "orderType": "Limit",
+        "qty": str(round(qty, 6)),
+        "price": str(price),
+        "timeInForce": "GTC",
+        "marketUnit": "baseCoin",
+        "isLeverage": "0",
+        "orderFilter": "Order",
+    }
+    return _post("/v5/order/create", body)
 
 
 def amend_order(symbol: str, order_id: str, sl: float = None, tp: float = None,
@@ -191,8 +274,13 @@ def close_position(symbol: str, side: str, qty: float, mode: str = "futures") ->
         "orderType": "Market",
         "qty": str(round(qty, 6)),
         "timeInForce": "IOC",
-        "reduceOnly": True,
     }
+    if mode == "futures":
+        body["reduceOnly"] = True
+    else:
+        body["isLeverage"] = "0"
+        body["orderFilter"] = "Order"
+        body["marketUnit"] = "baseCoin"
     return _post("/v5/order/create", body)
 
 
