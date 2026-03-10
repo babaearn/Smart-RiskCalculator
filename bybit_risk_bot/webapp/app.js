@@ -6,7 +6,7 @@ const LIMIT_PREVIEW_MAX_AGE_MS = 20000;
 const MARKET_STALE_DRIFT_PCT = 0.15;
 
 const state = {
-  tab: "gainers",
+  tab: "hot",
   selectedSymbol: null,
   selectedRowSymbol: null,
   side: "long",
@@ -18,7 +18,10 @@ const state = {
   symbols: [],
   defaults: {
     account_size: 1000,
+    account_mode: "account",
     risk_pct: 1,
+    risk_usd: 10,
+    risk_mode: "pct",
     mode: "futures",
     max_leverage: 25,
   },
@@ -44,6 +47,7 @@ const state = {
   inFlight: {
     preview: false,
   },
+  expandedPositions: new Set(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -76,12 +80,26 @@ const api = {
   },
 };
 
-function toast(msg) {
-  if (window.Telegram?.WebApp?.showPopup) {
-    window.Telegram.WebApp.showPopup({ title: "Mini Trader", message: msg, buttons: [{ type: "ok" }] });
-    return;
-  }
-  alert(msg);
+function toast(msg, type = "info") {
+  const container = document.getElementById("toastContainer");
+  if (!container) return;
+
+  const t = document.createElement("div");
+  t.className = `toast-msg ${type}`;
+  t.innerText = msg;
+
+  t.addEventListener("click", () => {
+    t.classList.add("fade-out");
+    setTimeout(() => t.remove(), 300);
+  });
+
+  container.appendChild(t);
+  setTimeout(() => {
+    if (t.parentElement) {
+      t.classList.add("fade-out");
+      setTimeout(() => t.remove(), 300);
+    }
+  }, 4000);
 }
 
 function num(v, d = 4) {
@@ -140,6 +158,23 @@ function syncHybridInputUI() {
   }
 }
 
+function syncSettingsHybridInputUI() {
+  const accountIsMargin = state.defaults.account_mode === "margin";
+  const riskIsUsd = state.defaults.risk_mode === "usd";
+
+  $("defaultAccountLabel").textContent = accountIsMargin ? "Margin Allocation ($)" : "Default Account Size";
+  $("defaultAccountModeBtn").textContent = accountIsMargin ? "Use Account Size" : "Use Margin Allocation";
+
+  $("defaultRiskLabel").textContent = riskIsUsd ? "Default Risk $" : "Default Risk %";
+  $("defaultRiskModeBtn").textContent = riskIsUsd ? "Use % Risk" : "Use $ USD";
+
+  if (riskIsUsd) {
+    $("defaultRiskVal").value = (state.defaults.risk_usd || 10).toString();
+  } else {
+    $("defaultRiskVal").value = (state.defaults.risk_pct || 1).toString();
+  }
+}
+
 function payloadFromForm() {
   const mode = $("tradeMode").value;
   const entry = getReferenceEntry();
@@ -182,7 +217,10 @@ function payloadFromForm() {
     sb_pct: sbPct,
     rr,
     account_size: Number(state.defaults.account_size),
+    account_mode: state.defaults.account_mode,
     risk_pct: Number(state.defaults.risk_pct),
+    risk_usd: Number(state.defaults.risk_usd),
+    risk_mode: state.defaults.risk_mode,
     max_leverage: $("tradeMode").value === "futures" ? Number(state.defaults.max_leverage) : null,
   };
 }
@@ -365,17 +403,31 @@ function renderCalc(calc) {
       );
     }
   } else {
+    const availMargin = calc.available_margin != null
+      ? `$${num(calc.available_margin, 2)}`
+      : "-";
+    const totalFees = calc.total_fees != null
+      ? `$${num(calc.total_fees, 4)}`
+      : "-";
     calcContent.innerHTML = [
-      metric("Entry", `$${num(calc.entry, 6)}`, "metric-wide"),
+      // Row 1: Available Margin | Entry
+      metric("Avail. Margin", availMargin),
+      metric("Entry", `$${num(calc.entry, 6)}`),
+      // Row 2: TP | SL
       metric("TP", calc.tp ? `$${num(calc.tp, 6)}` : "-"),
       metric("SL", `$${num(calc.sl, 6)}`),
-      metric("Risk", `$${num(calc.risk_usd, 2)}`),
+      // Row 3: Risk | Reward
+      metric("Risk", `$${num(calc.actual_risk_usd, 2)}`),
       metric("Reward", calc.reward_usd ? `$${num(calc.reward_usd, 2)}` : "-"),
+      // Row 4: Qty | Margin
       metric("Qty", `${num(calc.qty, 6)}`),
-      metric("Margin", `$${num(calc.margin, 2)}`),
-      metric("Leverage", `${calc.leverage}x (max ${calc.max_leverage ?? "-"}x)`),
+      metric("Margin", `$${num(calc.margin, 2)}${calc.available_margin && calc.margin > calc.available_margin ? ' <span class="margin-warn" title="Margin exceeds available balance">⚠</span>' : ''}`),
+      // Row 5: Leverage | Funding Rate
+      metric("Leverage", `${calc.leverage}x${calc.leverage_adjusted ? ' <span class="lev-adj-badge" title="Auto-bumped to fit your balance">⚡</span>' : ''} <span class="lev-max">(max ${calc.max_leverage ?? "-"}x)</span>`),
       metric("Funding Rate", `${num(fundingRatePct, 4)}%`),
+      // Row 6: Est. Funding Fee | Total Fees (open+close)
       metric("Est. Funding Fee/interval", fundingFee !== null ? `$${num(fundingFee, 4)}` : "-"),
+      metric("Total Fees (open+close)", totalFees),
     ].join("");
   }
 
@@ -465,20 +517,160 @@ function renderPositions(items) {
 
   items.forEach((p) => {
     const el = document.createElement("div");
-    el.className = "position-item";
+    el.className = "pos-accordion";
+
+    let pnlText = "";
+    let pnlClass = "";
+    let valueUsdt = p.qty * p.entry;
+
+    if (p.livePrice) {
+      let pnl = p.side === "long"
+        ? (p.livePrice - p.entry) * p.qty
+        : (p.entry - p.livePrice) * p.qty;
+      let pnlPct = (pnl / valueUsdt) * 100;
+      pnlClass = pnl >= 0 ? "gain" : "loss";
+      pnlText = `${pnl >= 0 ? '+' : ''}${num(pnl, 2)} (${num(pnlPct, 2)}%)`;
+    }
+
+    // Calculate TP potential profit and SL potential loss
+    const tpProfit = p.tp
+      ? (p.side === "long" ? (p.tp - p.entry) * p.qty : (p.entry - p.tp) * p.qty)
+      : null;
+    const slLoss = p.sl
+      ? (p.side === "long" ? (p.entry - p.sl) * p.qty : (p.sl - p.entry) * p.qty)
+      : null;
+
     el.innerHTML = `
-      <div class="pos-head">
-        <strong>#${String(p.id).padStart(2, "0")} ${p.symbol} ${p.side.toUpperCase()}</strong>
-        <span>${p.mode}</span>
+      <div class="pos-header">
+        <div class="pos-header-left">
+          <strong>${p.symbol}</strong>
+          <span class="pos-badge ${p.side}">${p.side}</span>
+          <span class="pos-header-details">| Qty: ${num(p.qty, 4)} | Entry: $${num(p.entry, 6)}</span>
+        </div>
+        <div class="pos-header-right">
+          <span class="pos-unrealized ${pnlClass}">${pnlText}</span>
+          <span class="pos-arrow">🔽</span>
+        </div>
       </div>
-      <div class="meta">Entry $${num(p.entry, 6)} | Qty ${num(p.qty, 6)} | Live ${p.livePrice ? "$" + num(p.livePrice, 6) : "-"}</div>
-      <div class="meta">SL ${p.sl ? "$" + num(p.sl, 6) : "-"} | TP ${p.tp ? "$" + num(p.tp, 6) : "-"}</div>
-      <div class="pos-actions">
-        <button data-act="be">BE</button>
-        <button data-act="tp50">TP50</button>
-        <button data-act="close">Close</button>
+      <div class="pos-body">
+        <div class="pos-grid">
+          <div class="pos-col-item"><div class="k">Quantity</div><div class="v">${num(p.qty, 6)}</div></div>
+          <div class="pos-col-item"><div class="k">Value (USDT)</div><div class="v">${num(valueUsdt, 2)}</div></div>
+          <div class="pos-col-item"><div class="k">Entry Price</div><div class="v">${num(p.entry, 6)}</div></div>
+          <div class="pos-col-item"><div class="k">Mark Price</div><div class="v">${p.livePrice ? num(p.livePrice, 6) : "-"}</div></div>
+        </div>
+        <div class="pos-tpsl-bar" title="Click to edit TP/SL">
+          <div class="tpsl-side">
+            <span class="tpsl-label">TP</span>
+            <strong class="tpsl-price">${p.tp ? "$" + num(p.tp, 6) : "-"}</strong>
+            ${tpProfit !== null ? `<span class="tpsl-pnl gain">(+$${num(tpProfit, 2)})</span>` : ""}
+          </div>
+          <div class="tpsl-side tpsl-side-right">
+            <span class="tpsl-label">SL</span>
+            <strong class="tpsl-price">${p.sl ? "$" + num(p.sl, 6) : "-"}</strong>
+            ${slLoss !== null ? `<span class="tpsl-pnl loss">(-$${num(slLoss, 2)})</span>` : ""}
+          </div>
+        </div>
+        <div class="tpsl-combined-edit hidden">
+          <div class="tpsl-inputs-row">
+            <div class="tpsl-input-group">
+              <label class="tpsl-input-label">TP</label>
+              <input type="number" class="tpsl-input" data-edit="tp" value="${p.tp || ""}" step="0.000001" placeholder="Take Profit" />
+            </div>
+            <div class="tpsl-input-group">
+              <label class="tpsl-input-label">SL</label>
+              <input type="number" class="tpsl-input" data-edit="sl" value="${p.sl || ""}" step="0.000001" placeholder="Stop Loss" />
+            </div>
+            <button class="tpsl-save-btn">✓</button>
+            <button class="tpsl-cancel-btn">✕</button>
+          </div>
+        </div>
+        <div class="action-row">
+          <button data-act="be" class="secondary">BE</button>
+          <button data-act="tp50" class="secondary">TP50</button>
+          <button data-act="close" class="primary">Close</button>
+        </div>
       </div>
     `;
+
+    if (state.expandedPositions.has(p.id)) {
+      el.classList.add("expanded");
+    }
+
+    el.querySelector('.pos-header').addEventListener("click", () => {
+      const isExpanded = el.classList.toggle("expanded");
+      if (isExpanded) {
+        state.expandedPositions.add(p.id);
+      } else {
+        state.expandedPositions.delete(p.id);
+        // Close edit panel when collapsing
+        el.querySelector(".tpsl-combined-edit")?.classList.add("hidden");
+      }
+      syncLeftPanelHeightToRight();
+    });
+
+    // ── TP/SL: click bar to open BOTH inputs simultaneously ───────────────────
+    const tpslBar = el.querySelector(".pos-tpsl-bar");
+    const combinedEdit = el.querySelector(".tpsl-combined-edit");
+    const tpInput = combinedEdit.querySelector('[data-edit="tp"]');
+    const slInput = combinedEdit.querySelector('[data-edit="sl"]');
+    const saveBtn = combinedEdit.querySelector(".tpsl-save-btn");
+    const cancelBtn = combinedEdit.querySelector(".tpsl-cancel-btn");
+
+    tpslBar.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const isOpen = !combinedEdit.classList.contains("hidden");
+      if (isOpen) {
+        combinedEdit.classList.add("hidden");
+      } else {
+        combinedEdit.classList.remove("hidden");
+        tpInput.focus();
+      }
+      syncLeftPanelHeightToRight();
+    });
+
+    cancelBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      combinedEdit.classList.add("hidden");
+      syncLeftPanelHeightToRight();
+    });
+
+    saveBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const newTp = parseFloat(tpInput.value) || null;
+      const newSl = parseFloat(slInput.value) || null;
+      if (!newTp && !newSl) {
+        toast("Enter at least one value (TP or SL)", "error");
+        return;
+      }
+      const body = {};
+      if (newTp && newTp > 0) body.tp = newTp;
+      if (newSl && newSl > 0) body.sl = newSl;
+      try {
+        await api.post(`/api/positions/${p.id}/edit`, body);
+        const parts = [];
+        if (body.tp) parts.push(`TP → $${body.tp}`);
+        if (body.sl) parts.push(`SL → $${body.sl}`);
+        toast(parts.join("  |  "), "success");
+        // Auto-close edit row after 2 seconds, then refresh
+        setTimeout(async () => {
+          combinedEdit.classList.add("hidden");
+          syncLeftPanelHeightToRight();
+          await loadPositions();
+        }, 2000);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    // Enter key fires save from either input
+    [tpInput, slInput].forEach((inp) => {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") saveBtn.click();
+        if (e.key === "Escape") cancelBtn.click();
+      });
+    });
+
 
     el.querySelector('[data-act="be"]').addEventListener("click", async () => {
       await api.post(`/api/positions/${p.id}/be`, {});
@@ -550,7 +742,7 @@ async function refreshSelectedSymbolMarket(options = {}) {
 function startSymbolsPolling() {
   stopSymbolsPolling();
   state.pollers.symbols = window.setInterval(() => {
-    loadSymbols({ silent: true }).catch(() => {});
+    loadSymbols({ silent: true }).catch(() => { });
   }, SYMBOLS_POLL_MS);
 }
 
@@ -565,7 +757,7 @@ function startSelectedSymbolPolling() {
   stopSelectedSymbolPolling();
   if (!state.selectedSymbol) return;
   state.pollers.selected = window.setInterval(() => {
-    refreshSelectedSymbolMarket({ silent: true }).catch(() => {});
+    refreshSelectedSymbolMarket({ silent: true }).catch(() => { });
   }, SELECTED_POLL_MS);
 }
 
@@ -579,7 +771,7 @@ function stopSelectedSymbolPolling() {
 function startPositionsPolling() {
   stopPositionsPolling();
   state.pollers.positions = window.setInterval(() => {
-    loadPositions().catch(() => {});
+    loadPositions().catch(() => { });
   }, POSITIONS_POLL_MS);
 }
 
@@ -655,39 +847,60 @@ async function placeOrder() {
     return;
   }
 
+  // ── Hard block: futures margin check ─────────────────────────────────────────
+  if ($("tradeMode").value === "futures" && state.calc) {
+    const marginNeeded = Number(state.calc.margin || 0);
+    const marginAvail = Number(state.calc.available_margin || 0);
+    if (marginAvail > 0 && marginNeeded > marginAvail) {
+      toast(
+        `❌ Insufficient margin. Need $${num(marginNeeded, 2)} but only $${num(marginAvail, 2)} available. Reduce risk or position size.`,
+        "error",
+      );
+      return;
+    }
+  }
+
   const body = { ...payloadFromForm(), confirm_risk: true };
   try {
     const data = await api.post("/api/orders/place", body);
     const warningText = Array.isArray(data.warnings) && data.warnings.length
       ? `\n\n${data.warnings.join("\n")}`
       : "";
-    toast(`Order placed (#${String(data.position_id).padStart(2, "0")})${warningText}`);
+    toast(`Order #${String(data.position_id).padStart(2, "0")} placed!${warningText}`, "success");
+    // Immediately show position in the list
     await loadPositions();
+    // Resume live market updates & preview normally
     await refreshSelectedSymbolMarket({ silent: true });
-    const previewOk = await previewCalc();
+    const previewOk = await previewCalc({ silent: true, source: "live" });
     if (!previewOk) {
       clearPreviewMeta();
       renderCalc(null);
     }
+    // After 3s Bybit will have the final fill price — sync it once
+    setTimeout(() => loadPositions().catch(() => { }), 3000);
   } catch (err) {
-    toast(err.message);
+    toast(err.message, "error");
   }
 }
 
 async function loadDefaults() {
   try {
     const s = await api.get("/api/settings");
-    state.defaults.account_size = s.account_size;
-    state.defaults.risk_pct = s.risk_pct;
-    state.defaults.mode = s.mode;
+    state.defaults.account_size = s.account_size || 1000;
+    state.defaults.account_mode = s.account_mode || "account";
+    state.defaults.risk_pct = s.risk_pct || 1;
+    state.defaults.risk_usd = s.risk_usd || 10;
+    state.defaults.risk_mode = s.risk_mode || "pct";
+    state.defaults.mode = s.mode || "futures";
     state.defaults.max_leverage = s.max_leverage ?? 25;
     $("tradeMode").value = s.mode;
     $("marketModeLabel").textContent = `Mode: ${s.mode}`;
 
-    $("defaultAccountSize").value = s.account_size;
-    $("defaultRiskPct").value = s.risk_pct;
-    $("defaultTradeMode").value = s.mode;
+    $("defaultAccountSize").value = state.defaults.account_size;
+    $("defaultTradeMode").value = state.defaults.mode;
     $("defaultMaxLeverage").value = state.defaults.max_leverage;
+
+    syncSettingsHybridInputUI();
     updateTradeModeUI();
     updateDefaultModeUI();
   } catch (err) {
@@ -696,17 +909,29 @@ async function loadDefaults() {
 }
 
 async function saveDefaults() {
+  const riskVal = Number($("defaultRiskVal").value) || 0;
+
+  if (state.defaults.risk_mode === "usd") state.defaults.risk_usd = riskVal || state.defaults.risk_usd;
+  else state.defaults.risk_pct = riskVal || state.defaults.risk_pct;
+
   const body = {
     account_size: Number($("defaultAccountSize").value),
-    risk_pct: Number($("defaultRiskPct").value),
+    account_mode: state.defaults.account_mode,
+    risk_pct: state.defaults.risk_pct,
+    risk_usd: state.defaults.risk_usd,
+    risk_mode: state.defaults.risk_mode,
     mode: $("defaultTradeMode").value,
     max_leverage: Number($("defaultMaxLeverage").value),
   };
   await api.post("/api/settings", body);
   state.defaults.account_size = body.account_size;
+  state.defaults.account_mode = body.account_mode;
   state.defaults.risk_pct = body.risk_pct;
+  state.defaults.risk_usd = body.risk_usd;
+  state.defaults.risk_mode = body.risk_mode;
   state.defaults.mode = body.mode;
   state.defaults.max_leverage = body.max_leverage;
+
   $("tradeMode").value = body.mode;
   $("marketModeLabel").textContent = `Mode: ${body.mode}`;
   updateTradeModeUI();
@@ -751,7 +976,7 @@ function bindSegButtons() {
       btn.classList.add("active");
       $("limitPriceRow").classList.toggle("hidden", state.orderType !== "Limit");
       if (state.orderType === "Market" && state.selectedSymbol) {
-        previewCalc({ silent: true, source: "live" }).catch(() => {});
+        previewCalc({ silent: true, source: "live" }).catch(() => { });
       } else {
         evaluatePreviewStaleness();
       }
@@ -793,9 +1018,44 @@ function bindGeneral() {
   $("previewBtn").addEventListener("click", previewCalc);
   $("placeBtn").addEventListener("click", placeOrder);
   $("reloadPositionsBtn").addEventListener("click", loadPositions);
-  $("builderSettingsBtn").addEventListener("click", () => $("settingsModal").classList.remove("hidden"));
+
+  const clAll = $("closeAllPositionsBtn");
+  if (clAll) {
+    clAll.addEventListener("click", async () => {
+      if (!confirm("Are you sure you want to close ALL open positions?\nThis will immediately close every trade on Bybit!")) return;
+      try {
+        await api.post("/api/positions/close-all", {});
+        toast("All positions closed", "success");
+        state.expandedPositions.clear();
+        await loadPositions();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  }
+
+  $("builderSettingsBtn").addEventListener("click", () => {
+    $("settingsModal").classList.remove("hidden");
+    syncSettingsHybridInputUI();
+  });
   $("closeSettingsBtn").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
   $("settingsBackdrop").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
+
+  $("defaultAccountModeBtn").addEventListener("click", () => {
+    state.defaults.account_mode = state.defaults.account_mode === "account" ? "margin" : "account";
+    syncSettingsHybridInputUI();
+  });
+
+  $("defaultRiskModeBtn").addEventListener("click", () => {
+    const currentVal = Number($("defaultRiskVal").value);
+    if (!isNaN(currentVal) && currentVal > 0) {
+      if (state.defaults.risk_mode === "usd") state.defaults.risk_usd = currentVal;
+      else state.defaults.risk_pct = currentVal;
+    }
+    state.defaults.risk_mode = state.defaults.risk_mode === "pct" ? "usd" : "pct";
+    syncSettingsHybridInputUI();
+  });
+
   $("saveDefaultsBtn").addEventListener("click", async () => {
     try {
       await saveDefaults();
@@ -807,6 +1067,7 @@ function bindGeneral() {
       toast(err.message);
     }
   });
+
   $("defaultTradeMode").addEventListener("change", updateDefaultModeUI);
   $("tradeMode").addEventListener("change", async () => {
     $("marketModeLabel").textContent = `Mode: ${$("tradeMode").value}`;
@@ -817,11 +1078,6 @@ function bindGeneral() {
 }
 
 async function init() {
-  if (window.Telegram?.WebApp) {
-    window.Telegram.WebApp.ready();
-    window.Telegram.WebApp.expand();
-  }
-
   app.classList.add("mode-2");
   bindSegButtons();
   bindTabs();

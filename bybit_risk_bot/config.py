@@ -14,7 +14,10 @@ STORAGE_FILE = "storage.json"
 
 DEFAULT_SETTINGS = {
     "account_size": 1000.0,
+    "account_mode": "account",  # account or margin
     "risk_pct": 1.0,
+    "risk_usd": 10.0,
+    "risk_mode": "pct",  # pct or usd
     "mode": "futures",  # spot or futures
     "max_leverage": 25,
 }

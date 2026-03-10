@@ -206,10 +206,17 @@ def place_order(symbol: str, side: str, qty: float, order_type: str = "Market",
         else:
             body["marketUnit"] = "baseCoin"
     if mode == "futures":
+        # Exchange-native bracket orders — TP/SL live on Bybit's matching engine,
+        # they survive even if our server is offline.
+        body["tpslMode"] = "Full"          # covers the entire position
         if sl:
-            body["stopLoss"] = str(sl)
+            body["stopLoss"]    = str(sl)
+            body["slOrderType"] = "Market"  # SL fills as market order
+            body["slTriggerBy"] = "MarkPrice"  # safer trigger (avoids wicks)
         if tp:
-            body["takeProfit"] = str(tp)
+            body["takeProfit"]  = str(tp)
+            body["tpOrderType"] = "Market"  # TP fills as market order
+            body["tpTriggerBy"] = "MarkPrice"
 
     data = _post("/v5/order/create", body)
     return data
@@ -286,13 +293,24 @@ def close_position(symbol: str, side: str, qty: float, mode: str = "futures") ->
 
 def set_trading_stop(symbol: str, side: str, sl: float = None, tp: float = None,
                      mode: str = "futures"):
+    """Amend TP/SL on an existing open position using exchange-native bracket params."""
     category = "linear" if mode == "futures" else "spot"
     pos_side = "Buy" if side == "long" else "Sell"
-    body = {"category": category, "symbol": symbol, "positionIdx": 0, "side": pos_side}
+    body = {
+        "category": category,
+        "symbol": symbol,
+        "positionIdx": 0,
+        "side": pos_side,
+        "tpslMode": "Full",
+    }
     if sl is not None:
-        body["stopLoss"] = str(sl)
+        body["stopLoss"]    = str(sl)
+        body["slOrderType"] = "Market"
+        body["slTriggerBy"] = "MarkPrice"
     if tp is not None:
-        body["takeProfit"] = str(tp)
+        body["takeProfit"]  = str(tp)
+        body["tpOrderType"] = "Market"
+        body["tpTriggerBy"] = "MarkPrice"
     return _post("/v5/position/trading-stop", body)
 
 

@@ -53,7 +53,10 @@ class CalcPreviewRequest(BaseModel):
     sb_pct: float = Field(gt=0)
     rr: Optional[str] = None
     account_size: float = Field(gt=0)
-    risk_pct: float = Field(gt=0, le=100)
+    account_mode: Literal["account", "margin"] = "account"
+    risk_pct: Optional[float] = Field(default=None, gt=0, le=100)
+    risk_usd: Optional[float] = Field(default=None, gt=0)
+    risk_mode: Literal["pct", "usd"] = "pct"
     max_leverage: Optional[int] = Field(default=None, ge=1)
 
 
@@ -72,7 +75,10 @@ class EditPositionRequest(BaseModel):
 
 class SettingsUpdateRequest(BaseModel):
     account_size: Optional[float] = Field(default=None, gt=0)
+    account_mode: Optional[Literal["account", "margin"]] = None
     risk_pct: Optional[float] = Field(default=None, gt=0, le=100)
+    risk_usd: Optional[float] = Field(default=None, gt=0)
+    risk_mode: Optional[Literal["pct", "usd"]] = None
     mode: Optional[Literal["futures", "spot"]] = None
     max_leverage: Optional[int] = Field(default=None, ge=1)
 
@@ -134,7 +140,21 @@ def _build_calc(req: CalcPreviewRequest) -> dict:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed market fetch: {exc}")
 
-    risk_usd = req.account_size * req.risk_pct / 100
+    if req.risk_mode == "usd" and req.risk_usd is not None:
+        risk_usd = req.risk_usd
+    else:
+        # Fallback to pct
+        risk_usd = req.account_size * (req.risk_pct or 1.0) / 100
+
+    # For futures: pre-fetch available margin BEFORE calc so leverage can be
+    # auto-adjusted to fit the wallet balance (smart leverage logic in rc)
+    available_margin = None
+    if mode == "futures":
+        try:
+            available_margin = round(bybit.get_wallet_balance(), 2)
+        except Exception:
+            available_margin = None
+
     try:
         calc = rc.build_trade_calc(
             entry=entry,
@@ -143,9 +163,11 @@ def _build_calc(req: CalcPreviewRequest) -> dict:
             rr=req.rr,
             risk_usd=risk_usd,
             account_size=req.account_size,
+            account_mode=req.account_mode,
             instrument_info=instrument_info,
             user_max_leverage=req.max_leverage if mode == "futures" else None,
             mode=mode,
+            available_margin=available_margin,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Calc failed: {exc}")
@@ -179,6 +201,9 @@ def _build_calc(req: CalcPreviewRequest) -> dict:
                 "spot_feasible": spot_feasible,
             }
         )
+    else:
+        # Expose available_margin in the calc result for the UI
+        calc["available_margin"] = available_margin
 
     return calc
 
@@ -209,7 +234,7 @@ def health():
 
 @app.get("/api/symbols")
 def symbols(
-    tab: Literal["gainers", "losers", "funding_pos", "funding_neg"] = "gainers",
+    tab: Literal["hot", "gainers", "losers", "funding_pos", "funding_neg"] = "hot",
     mode: Literal["futures", "spot"] = "futures",
     search: Optional[str] = None,
 ):
@@ -228,7 +253,10 @@ def symbols(
         except Exception:
             return 0.0
 
-    if tab == "gainers":
+    if tab == "hot":
+        filtered.sort(key=lambda t: float(t.get("turnover24h", 0) or 0), reverse=True)
+        limit = 10
+    elif tab == "gainers":
         filtered.sort(key=pct, reverse=True)
         limit = 30
     elif tab == "losers":
@@ -299,9 +327,18 @@ def update_settings(req: SettingsUpdateRequest):
     if req.account_size is not None:
         storage.update_settings("account_size", req.account_size)
         current["account_size"] = req.account_size
+    if req.account_mode is not None:
+        storage.update_settings("account_mode", req.account_mode)
+        current["account_mode"] = req.account_mode
     if req.risk_pct is not None:
         storage.update_settings("risk_pct", req.risk_pct)
         current["risk_pct"] = req.risk_pct
+    if req.risk_usd is not None:
+        storage.update_settings("risk_usd", req.risk_usd)
+        current["risk_usd"] = req.risk_usd
+    if req.risk_mode is not None:
+        storage.update_settings("risk_mode", req.risk_mode)
+        current["risk_mode"] = req.risk_mode
     if req.mode is not None:
         storage.update_settings("mode", req.mode)
         current["mode"] = req.mode
@@ -464,6 +501,14 @@ def positions():
                 live_qty = float(live_pos.get("size", 0) or 0)
             except Exception:
                 live_qty = None
+            # Pull actual fill entry price from Bybit (avgPrice = weighted avg fill)
+            try:
+                avg_price = float(live_pos.get("avgPrice") or 0)
+                if avg_price > 0 and abs(avg_price - pos["calc"]["entry"]) / pos["calc"]["entry"] < 0.01:
+                    # Only update if within 1% — avoids data glitches
+                    pos["calc"]["entry"] = avg_price
+            except Exception:
+                pass
             if live_qty is not None and live_qty > 0:
                 pos["calc"]["qty"] = live_qty
                 storage.save_position(int(pid), pos)
@@ -523,6 +568,47 @@ def partial_close(pid: int, req: PartialCloseRequest):
         storage.save_position(pid, pos)
 
     return {"ok": True, "remaining_qty": max(remaining_qty, 0)}
+
+
+@app.post("/api/positions/close-all")
+def close_all_positions():
+    positions_map = storage.get_positions()
+    errors = []
+    
+    for pid, pos in list(positions_map.items()):
+        try:
+            if pos.get("mode") == "spot":
+                for order_id in pos.get("spot_exit_orders", []):
+                    try:
+                        bybit.cancel_order(pos["symbol"], order_id, "spot")
+                    except Exception:
+                        pass
+            
+            close_qty = pos["calc"]["qty"]
+            if pos.get("mode") == "spot":
+                close_qty = bybit.normalize_qty(
+                    pos["symbol"],
+                    bybit.get_coin_balance(pos.get("base_coin") or _base_coin(pos["symbol"], "spot")),
+                    "spot",
+                )
+            
+            res = bybit.close_position(
+                pos["symbol"],
+                pos["side"],
+                close_qty,
+                pos.get("mode", "futures"),
+            )
+            if res.get("retCode") != 0:
+                raise Exception(res.get("retMsg"))
+                
+            storage.delete_position(pid)
+        except Exception as e:
+            errors.append(f"{pos['symbol']}: {str(e)}")
+            
+    if errors:
+        raise HTTPException(status_code=400, detail="Errors: " + " | ".join(errors))
+        
+    return {"ok": True}
 
 
 @app.post("/api/positions/{pid}/close")

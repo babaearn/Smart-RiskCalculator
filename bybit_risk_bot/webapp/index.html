@@ -1,153 +1,170 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bybit Mini Trader</title>
-    <link rel="stylesheet" href="/webapp/styles.css" />
-  </head>
-  <body class="scanlines">
-    <div class="bg-layer grid-bg"></div>
-    <main id="app" class="layout mode-2">
-      <header class="topbar card">
-        <div class="title-wrap">
-          <h1>Bybit Mini Trader</h1>
-          <p id="marketModeLabel">Mode: Futures</p>
-        </div>
-        <div class="toolbar">
-          <button id="refreshBtn">Refresh</button>
-        </div>
-      </header>
 
-      <section id="discover" class="card discover">
-        <div class="row">
-          <input id="symbolSearch" placeholder="Search pair (BTC, ETH...)" />
-          <button id="searchBtn">Search</button>
-        </div>
-        <div class="tabs" id="rankTabs">
-          <button data-tab="gainers" class="active">Gainers</button>
-          <button data-tab="losers">Losers</button>
-          <button data-tab="funding_pos">Funding +</button>
-          <button data-tab="funding_neg">Funding -</button>
-        </div>
-        <div id="symbolsList" class="symbols-list"></div>
-      </section>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description"
+    content="Bybit Risk Trader — Smart position sizing with real-time risk calculation, live market data, and one-click order execution." />
+  <meta name="theme-color" content="#0c1821" />
+  <title>Bybit Risk Trader</title>
+  <link rel="stylesheet" href="/webapp/styles.css" />
+</head>
 
-      <div id="tradeColumn" class="trade-column">
-        <section id="builder" class="card builder">
-          <div class="builder-head">
-            <div class="builder-title-block">
-              <h2 id="selectedSymbolLine">Select a symbol</h2>
-              <span id="selectedLiveBadge" class="live-badge hidden">LIVE</span>
-            </div>
-            <button id="builderSettingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
-          </div>
-
-          <div class="controls-grid builder-grid">
-            <div class="field-row full-row">
-              <label>Mode</label>
-              <select id="tradeMode">
-                <option value="futures">Futures</option>
-                <option value="spot">Spot</option>
-              </select>
-            </div>
-
-            <div class="seg-row">
-              <label>Direction</label>
-              <div>
-                <button class="seg active" data-side="long">Long</button>
-                <button class="seg" data-side="short">Short</button>
-              </div>
-            </div>
-
-            <div class="seg-row right-col">
-              <label>Order Type</label>
-              <div>
-                <button class="seg active" data-order="Market">Market</button>
-                <button class="seg" data-order="Limit">Limit</button>
-              </div>
-            </div>
-
-            <div id="limitPriceRow" class="field-row hidden full-row">
-              <label>Limit Price</label>
-              <input id="limitPrice" type="number" step="any" placeholder="Only for limit" />
-            </div>
-
-            <div class="field-row">
-              <div class="field-head">
-                <label id="stopInputLabel">SB% (Stoploss-buffer)</label>
-                <button id="stopModeBtn" type="button" class="mini-toggle">Use Stop Loss</button>
-              </div>
-              <input id="sbPct" type="number" step="0.1" value="1" />
-            </div>
-
-            <div class="field-row">
-              <div class="field-head">
-                <label id="targetInputLabel">Risk:Reward</label>
-                <button id="targetModeBtn" type="button" class="mini-toggle">Use Take Profit</button>
-              </div>
-              <input id="rr" placeholder="1, 2, 1+2" value="1" />
-            </div>
-          </div>
-
-          <div class="action-row">
-            <button id="previewBtn" class="secondary">Preview</button>
-            <button id="placeBtn" class="primary">Place Order</button>
-          </div>
-        </section>
-
-        <section id="calcCard" class="card calc">
-          <h3>Trade Calculator</h3>
-          <div id="calcStatus" class="calc-status muted-line">No preview yet.</div>
-          <div id="calcContent" class="metrics empty"></div>
-        </section>
+<body class="scanlines">
+  <div class="bg-layer grid-bg"></div>
+  <main id="app" class="layout mode-2">
+    <header class="topbar card">
+      <div class="title-wrap">
+        <h1>Bybit Risk Trader</h1>
+        <p id="marketModeLabel">Mode: Futures</p>
       </div>
+      <div class="toolbar">
+        <button id="refreshBtn">Refresh</button>
+      </div>
+    </header>
 
-      <section id="positions" class="card positions">
-        <div class="row between">
-          <h3>Open Positions</h3>
-          <button id="reloadPositionsBtn">Reload</button>
-        </div>
-        <div id="positionsList"></div>
-      </section>
-    </main>
+    <section id="discover" class="card discover">
+      <div class="row">
+        <input id="symbolSearch" placeholder="Search pair (BTC, ETH...)" />
+        <button id="searchBtn">Search</button>
+      </div>
+      <div class="tabs" id="rankTabs">
+        <button data-tab="hot" class="active">Hot</button>
+        <button data-tab="gainers">Gainers</button>
+        <button data-tab="losers">Losers</button>
+        <button data-tab="funding_pos">Funding +</button>
+        <button data-tab="funding_neg">Funding -</button>
+      </div>
+      <div id="symbolsList" class="symbols-list"></div>
+    </section>
 
-    <div id="settingsModal" class="modal hidden">
-      <div id="settingsBackdrop" class="modal-backdrop"></div>
-      <section id="settingsPanel" class="card settings modal-panel terminal-border">
-        <div class="row between">
-          <h3 class="font-display glow-text">Defaults</h3>
-          <button id="closeSettingsBtn">Close</button>
+    <div id="tradeColumn" class="trade-column">
+      <section id="builder" class="card builder">
+        <div class="builder-head">
+          <div class="builder-title-block">
+            <h2 id="selectedSymbolLine">Select a symbol</h2>
+            <span id="selectedLiveBadge" class="live-badge hidden">LIVE</span>
+          </div>
+          <button id="builderSettingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
         </div>
-        <p class="muted-line">Saved for next trades (no need to type every time).</p>
-        <div class="controls-grid">
-          <div class="field-row">
-            <label>Default Account Size</label>
-            <input id="defaultAccountSize" type="number" step="0.01" />
-          </div>
-          <div class="field-row">
-            <label>Default Risk %</label>
-            <input id="defaultRiskPct" type="number" step="0.1" />
-          </div>
-          <div class="field-row">
-            <label>Default Mode</label>
-            <select id="defaultTradeMode">
+
+        <div class="controls-grid builder-grid">
+          <div class="field-row full-row">
+            <label>Mode</label>
+            <select id="tradeMode">
               <option value="futures">Futures</option>
               <option value="spot">Spot</option>
             </select>
           </div>
-          <div id="defaultMaxLeverageRow" class="field-row">
-            <label>Default Max Leverage (Futures)</label>
-            <input id="defaultMaxLeverage" type="number" step="1" min="1" />
+
+          <div class="seg-row">
+            <label>Direction</label>
+            <div>
+              <button class="seg active" data-side="long">Long</button>
+              <button class="seg" data-side="short">Short</button>
+            </div>
+          </div>
+
+          <div class="seg-row right-col">
+            <label>Order Type</label>
+            <div>
+              <button class="seg active" data-order="Market">Market</button>
+              <button class="seg" data-order="Limit">Limit</button>
+            </div>
+          </div>
+
+          <div id="limitPriceRow" class="field-row hidden full-row">
+            <label>Limit Price</label>
+            <input id="limitPrice" type="number" step="any" placeholder="Only for limit" />
+          </div>
+
+          <div class="field-row">
+            <div class="field-head">
+              <label id="stopInputLabel">SB% (Stoploss-buffer)</label>
+              <button id="stopModeBtn" type="button" class="mini-toggle">Use Stop Loss</button>
+            </div>
+            <input id="sbPct" type="number" step="0.1" value="1" />
+          </div>
+
+          <div class="field-row">
+            <div class="field-head">
+              <label id="targetInputLabel">Risk:Reward</label>
+              <button id="targetModeBtn" type="button" class="mini-toggle">Use Take Profit</button>
+            </div>
+            <input id="rr" placeholder="1, 2, 1+2" value="1" />
           </div>
         </div>
+
         <div class="action-row">
-          <button id="saveDefaultsBtn" class="primary">Save Defaults</button>
+          <button id="previewBtn" class="secondary">Preview</button>
+          <button id="placeBtn" class="primary">Place Order</button>
         </div>
+      </section>
+
+      <section id="calcCard" class="card calc">
+        <h3>Trade Calculator</h3>
+        <div id="calcStatus" class="calc-status muted-line">No preview yet.</div>
+        <div id="calcContent" class="metrics empty"></div>
       </section>
     </div>
 
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="/webapp/app.js"></script>
-  </body>
+    <section id="positions" class="card positions">
+      <div class="row between">
+        <h3>Open Positions</h3>
+        <div class="row">
+          <button id="closeAllPositionsBtn">Close All</button>
+          <button id="reloadPositionsBtn">Reload</button>
+        </div>
+      </div>
+      <div id="positionsList"></div>
+    </section>
+  </main>
+
+  <div id="settingsModal" class="modal hidden">
+    <div id="settingsBackdrop" class="modal-backdrop"></div>
+    <section id="settingsPanel" class="card settings modal-panel terminal-border">
+      <div class="row between">
+        <h3 class="font-display glow-text">Defaults</h3>
+        <button id="closeSettingsBtn">Close</button>
+      </div>
+      <p class="muted-line">Saved for next trades (no need to type every time).</p>
+      <div class="controls-grid">
+        <div class="field-row">
+          <div class="field-head">
+            <label id="defaultAccountLabel">Default Account Size</label>
+            <button id="defaultAccountModeBtn" type="button" class="mini-toggle">Use Margin Allocation</button>
+          </div>
+          <input id="defaultAccountSize" type="number" step="0.01" />
+        </div>
+        <div class="field-row">
+          <div class="field-head">
+            <label id="defaultRiskLabel">Default Risk %</label>
+            <button id="defaultRiskModeBtn" type="button" class="mini-toggle">Use $ USD</button>
+          </div>
+          <input id="defaultRiskVal" type="number" step="0.1" />
+        </div>
+        <div class="field-row">
+          <label>Default Mode</label>
+          <select id="defaultTradeMode">
+            <option value="futures">Futures</option>
+            <option value="spot">Spot</option>
+          </select>
+        </div>
+        <div id="defaultMaxLeverageRow" class="field-row">
+          <label>Default Max Leverage (Futures)</label>
+          <input id="defaultMaxLeverage" type="number" step="1" min="1" />
+        </div>
+      </div>
+      <div class="action-row">
+        <button id="saveDefaultsBtn" class="primary">Save Defaults</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/webapp/app.js"></script>
+</body>
+
 </html>
